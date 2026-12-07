@@ -218,7 +218,8 @@ const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.par
 let queue=ls.get('yk-queue',[]).filter(x=>x&&okId(x.id)),current=null,qid=queue.reduce((m,x)=>Math.max(m,x.qid||0),0);
 let vol=ls.get('yk-vol',100),gap=ls.get('yk-gap',5),apiKey=ls.get('yk-key',''),results=[];
 $('#vol').value=vol;$('#gap').value=String(gap);$('#key').value=apiKey;
-if(location.protocol==='file:')$('#fileWarn').hidden=false;
+let framed=false;try{framed=window.self!==window.top}catch(e){framed=true}
+if(location.protocol==='file:'||framed){$('#fileWarn').hidden=false;$('#fileWarn').textContent=(framed?'กำลังเปิดในหน้าตัวอย่างไฟล์':'กำลังเปิดจากไฟล์ในเครื่อง')+' — แบบนี้ YouTube จะไม่ยอมเล่นและค้นหาไม่ได้ ต้องเปิดผ่านลิงก์เว็บ https:// (เช่น Netlify หรือ GitHub Pages)'}
 const saveQ=()=>ls.set('yk-queue',queue);
 
 let toastT;function toast(m,ms=3500){$('#toast').textContent=m;$('#toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{$('#toast').hidden=true},ms)}
@@ -254,6 +255,14 @@ async function getTitle(id){
   return null;
 }
 async function searchKey(q){
+  const c=new AbortController(),to=setTimeout(()=>c.abort(),9000);let j;
+  try{const r=await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=25&q=${encodeURIComponent(q)}&key=${encodeURIComponent(apiKey)}`,{signal:c.signal});j=await r.json()}finally{clearTimeout(to)}
+  if(j.error){const rs=(j.error.errors&&j.error.errors[0]&&j.error.errors[0].reason)||'';
+    const th={quotaExceeded:'ใช้โควตาวันนี้หมดแล้ว รีเซ็ตตอน 14:00 น.',accessNotConfigured:'ยังไม่ได้เปิดใช้ YouTube Data API v3 ในโปรเจกต์',SERVICE_DISABLED:'ยังไม่ได้เปิดใช้ YouTube Data API v3 ในโปรเจกต์',forbidden:'คีย์ถูกจำกัดสิทธิ์'}[rs];
+    throw new Error((th||'')+' ['+j.error.code+' '+rs+'] '+(j.error.message||''))}
+  return(j.items||[]).map(x=>({id:x.id&&x.id.videoId,t:dec(x.snippet.title),a:dec(x.snippet.channelTitle)}));
+}
+async function searchKeyOld(q){
   const j=await fetchT(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=25&q=${encodeURIComponent(q)}&key=${encodeURIComponent(apiKey)}`,9000);
   if(j.error)throw new Error(j.error.message);
   return(j.items||[]).map(x=>({id:x.id&&x.id.videoId,t:dec(x.snippet.title),a:dec(x.snippet.channelTitle)}));
@@ -268,7 +277,7 @@ async function searchFree(q){
   for(const f of tries){try{const r=(await f()).filter(x=>okId(x.id));if(r.length)return r}catch(e){}}
   throw new Error('free');
 }
-let searching=0;
+let searching=0,keyErr='';
 async function doSearch(){
   const raw=$('#q').value.trim();if(!raw)return;
   const list=ytList(raw),id=ytId(raw);
@@ -279,15 +288,15 @@ async function doSearch(){
   $('#sMsg').hidden=false;$('#sMsg').textContent='กำลังค้นหา…';
   $('#resList').innerHTML='';
   try{
-    let r;
-    if(apiKey){try{r=await searchKey(q)}catch(e){$('#sMsg').textContent='คีย์ใช้ไม่ได้ ('+e.message+') — ลองแหล่งสำรอง…';r=await searchFree(q)}}
+    let r;keyErr='';
+    if(apiKey){try{r=await searchKey(q)}catch(e){keyErr=e.message;$('#sMsg').textContent='คีย์ใช้ไม่ได้: '+keyErr+' — ลองแหล่งสำรอง…';r=await searchFree(q)}}
     else r=await searchFree(q);
     if(my!==searching)return;
     results=r.slice(0,30);$('#sMsg').hidden=true;renderRes();
   }catch(e){
     if(my!==searching)return;
     results=[];
-    $('#sMsg').innerHTML=`ค้นหาไม่สำเร็จตอนนี้ — <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">เปิดค้นใน YouTube</a> แล้วคัดลอกลิงก์เพลงมาวางในช่องค้นหา หรือใส่ API key ในแท็บตั้งค่า`;
+    $('#sMsg').innerHTML=(keyErr?'<b>คีย์ใช้ไม่ได้:</b> '+esc(keyErr)+'<br>':'')+`ค้นหาไม่สำเร็จตอนนี้ — <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">เปิดค้นใน YouTube</a> แล้วคัดลอกลิงก์เพลงมาวางในช่องค้นหา หรือใส่ API key ในแท็บตั้งค่า`;
     renderRes();
   }
 }
